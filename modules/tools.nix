@@ -24,16 +24,12 @@
 
     # backup and transfer
     rsync
-    rclone
-    restic
-    borgbackup
     p7zip
     zip
     unzip
 
     # shell and editing
-    git
-    gh
+    gitMinimal
     neovim
     ripgrep
     fd

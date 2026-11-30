@@ -16,7 +16,11 @@
     edition = "rescue";
     volumeID = "AGENTIC_RESCUE";
     appendToMenuLabel = "";
-    squashfsCompression = "zstd -Xcompression-level 19";
+    squashfsCompression =
+      if pkgs.stdenv.hostPlatform.isx86_64 then
+        "xz -Xdict-size 100% -Xbcj x86"
+      else
+        "xz -Xdict-size 100%";
     makeEfiBootable = true;
     makeUsbBootable = true;
   };
@@ -54,6 +58,7 @@
   documentation.info.enable = lib.mkForce false;
   documentation.man.enable = true;
   system.installer.channel.enable = false;
+  programs.git.package = lib.mkForce pkgs.gitMinimal;
 
   # Enable flakes so `nix run nixpkgs#foo` can fetch extra rescue tools online.
   nix.settings.experimental-features = [

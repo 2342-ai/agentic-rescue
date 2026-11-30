@@ -80,6 +80,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="${{ github.ref_name }}"
+          for f in dist/*; do
+            if [ "$(stat -c %s "$f")" -ge 2147483648 ] && [ "${{ matrix.variant }}" = online ] && [ -z "$RELEASE_BUCKET" ]; then
+              echo "::error::$f is larger than 2 GiB and no RELEASE_BUCKET is configured"
+              exit 1
+            fi
+          done
           # Both matrix jobs may get here; whoever is second finds the release existing.
           gh release view "$tag" >/dev/null 2>&1 \
             || gh release create "$tag" --title "Agentic Rescue $tag" --generate-notes \
@@ -87,10 +93,6 @@ jobs:
           # Release assets are limited to 2 GiB; larger images are skipped here and only reach the release bucket.
           for f in dist/*; do
             if [ "$(stat -c %s "$f")" -ge 2147483648 ]; then
-              if [ "${{ matrix.variant }}" = online ] && [ -z "$RELEASE_BUCKET" ]; then
-                echo "::error::$f is larger than 2 GiB and no RELEASE_BUCKET is configured"
-                exit 1
-              fi
               echo "::warning::$f is larger than 2 GiB, not attached to the GitHub release"
               continue
             fi

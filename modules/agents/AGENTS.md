@@ -18,8 +18,8 @@ to do.
   fsck for ext4/xfs/btrfs/vfat/ntfs/exfat/f2fs, zfs and zpool, btrfs-progs,
   cryptsetup, lvm2, mdadm, parted, sgdisk, efibootmgr, sbctl, os-prober,
   chntpw, wimlib, sleuthkit, foremost, partclone, fsarchiver, memtester,
-  stress-ng, lshw, hwinfo, inxi, dmidecode, sensors, rsync, rclone, restic,
-  borg, nmap, tcpdump, mtr, iperf3, arch-chroot, nixos-enter.
+  stress-ng, lshw, hwinfo, inxi, dmidecode, sensors, rsync,
+  nmap, tcpdump, mtr, iperf3, arch-chroot, nixos-enter.
 - The helper commands are:
   - `rescue-mount` finds installed systems, unlocks LUKS (the person types the
     passphrase), assembles LVM/mdadm, imports ZFS pools and mounts everything
