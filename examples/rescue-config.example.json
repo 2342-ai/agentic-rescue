@@ -6,9 +6,9 @@
     "groq": { "key": "gsk_..." }
   },
   "agent": "opencode",
-  "model": "2342ai/claude-sonnet-4-5",
-  "claude_model": "claude-sonnet-4-5",
-  "codex_model": "gpt-5.3-codex",
+  "model": "2342ai/claude-sonnet-5.5",
+  "claude_model": "claude-sonnet-5.5",
+  "codex_model": "gpt-5.4",
   "wifi": [
     { "ssid": "Home", "psk": "wifi-password" },
     { "ssid": "Cafe Guest" }

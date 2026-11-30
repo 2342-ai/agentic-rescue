@@ -107,11 +107,16 @@ class Quiet(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def authorized(self):
-        return self.path == f"/{self.token}/"
+        path = self.path.split("?", 1)[0].rstrip("/")
+        return secrets.compare_digest(path, f"/{self.token}")
 
     def form(self, limit=65536):
-        length = min(int(self.headers.get("Content-Length") or 0), limit)
-        return parse_qs(self.rfile.read(length).decode())
+        try:
+            raw_len = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            raw_len = 0
+        length = max(0, min(raw_len, limit))
+        return parse_qs(self.rfile.read(length).decode("utf-8", "replace"))
 
 
 def finish(delay=0.6):
@@ -248,12 +253,19 @@ def cmd_key():
             if form.get("persist"):
                 args.append("--persist")
             subprocess.run(args, check=False)
+            if providers[pid].get("models_endpoint"):
+                subprocess.run(["rescue-config", "refresh-models"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             self.reply(200, page("Connected", f'<p class="ok">{html.escape(providers[pid]["label"])} is configured. You can close this page.</p>'))
             print(f"\n\033[1m{providers[pid]['label']}\033[0m key received and applied.")
             finish(1.0)
 
     Handler.token = token
-    serve(Handler)
+    try:
+        serve(Handler)
+    except OSError as exc:
+        print(f"Could not start handoff server on port {PORT}: {exc}")
+        input("\nEnter to close.")
+        return 1
     show_qr(f"http://{address}:{PORT}/{token}/", "Scan with your phone (same network) and paste the API key there.")
     input("\nEnter to cancel.")
     return 0

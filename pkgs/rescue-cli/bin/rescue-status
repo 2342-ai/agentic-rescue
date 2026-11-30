@@ -19,6 +19,9 @@ if command -v iwctl >/dev/null; then
   fi
 fi
 ip4=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<NF;i++) if($i=="src"){print $(i+1); exit}}' || true)
+if [[ -z $ip4 ]]; then
+  ip4=$(ip -4 -o addr show scope global 2>/dev/null | awk '{split($4,a,"/"); print a[1]; exit}' || true)
+fi
 
 net="offline"
 if [[ -n $ip4 ]]; then

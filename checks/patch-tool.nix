@@ -31,13 +31,19 @@ runCommand "check-patch-tool"
 
     agentic-rescue-patch $TMPDIR/fake.iso -o $TMPDIR/out.iso \
       --provider groq --key gsk_abc --provider 2342ai --key k2 \
-      --model groq/openai/gpt-oss-120b --wifi "Home Net" secret --ssh-key "ssh-ed25519 AAA me" --keymap de --name "Stick"
+      --agent claude --model groq/openai/gpt-oss-120b \
+      --wifi "Home Net" secret --wifi "Open Cafe" "" \
+      --ssh-key "ssh-ed25519 AAA me" --tailscale-authkey tskey-test \
+      --keymap de --name "Stick"
     test "$(stat -c %s $TMPDIR/out.iso)" -eq "$(stat -c %s $TMPDIR/fake.iso)"
     cmp -n 1000000 $TMPDIR/fake.iso $TMPDIR/out.iso
     cmp -i 1016384 $TMPDIR/fake.iso $TMPDIR/out.iso
 
     agentic-rescue-patch $TMPDIR/out.iso --extract > $TMPDIR/slot.json
-    jq -e '.providers.groq.key == "gsk_abc" and .providers."2342ai".key == "k2" and .wifi[0].ssid == "Home Net" and .keymap == "de" and .slot == "agentic-rescue-config-v1"' $TMPDIR/slot.json
+    jq -e '.providers.groq.key == "gsk_abc" and .providers."2342ai".key == "k2" and .agent == "claude" and .wifi[0].ssid == "Home Net" and .wifi[1].ssid == "Open Cafe" and (.wifi[1] | has("psk") | not) and .tailscale_authkey == "tskey-test" and .keymap == "de" and .slot == "agentic-rescue-config-v1"' $TMPDIR/slot.json
+
+    # unknown provider is refused
+    if agentic-rescue-patch $TMPDIR/out.iso --provider bogus --key x 2>/dev/null; then exit 1; fi
 
     # patch again in place with a config file: the marker survived, so it works without --release
     echo '{"providers":{"google":{"key":"AIza"}},"model":"google/gemini-flash-latest"}' > $TMPDIR/cfg.json

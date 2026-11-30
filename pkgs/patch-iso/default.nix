@@ -5,7 +5,7 @@
 }:
 stdenvNoCC.mkDerivation {
   pname = "agentic-rescue-patch";
-  version = "0.1.0";
+  version = "0.2.0";
   src = ./.;
   buildInputs = [ python3 ];
   dontBuild = true;

@@ -7,9 +7,9 @@
     device = "/dev/disk/by-label/RESCUE_DATA";
     fsType = "auto";
     options = [
+      "noauto"
       "nofail"
       "noatime"
-      "x-systemd.device-timeout=5s"
     ];
   };
 }

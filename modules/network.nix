@@ -13,6 +13,11 @@
     };
   };
   networking.useDHCP = lib.mkDefault true;
+  # iwd handles DHCP on Wi-Fi via EnableNetworkConfiguration; keep dhcpcd on wired links only.
+  networking.dhcpcd.denyInterfaces = [
+    "wl*"
+    "ww*"
+  ];
   services.resolved.enable = true;
 
   services.openssh = {
@@ -33,6 +38,7 @@
     after = [
       "tailscaled.service"
       "network-online.target"
+      "agentic-rescue-config.service"
     ];
     wants = [ "network-online.target" ];
     unitConfig.ConditionPathExists = "/run/agentic-rescue/tailscale-authkey";

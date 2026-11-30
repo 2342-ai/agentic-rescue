@@ -20,6 +20,7 @@ Options:
   --root DIR   operate below DIR instead of / (used by the checks)
 """
 
+import errno
 import json
 import os
 import re
@@ -44,21 +45,24 @@ PROVIDERS = {
         "url": "https://2342.ai",
         "free": False,
         "opencode": {
-            "npm": "@ai-sdk/openai-compatible",
+            "package": "@opencode/ai/providers/openai-compatible",
             "baseURL": "https://2342.ai/v1",
         },
         "models_endpoint": "https://2342.ai/v1/models",
         "models": [
-            "claude-sonnet-4-5",
-            "claude-opus-4-5",
+            "claude-sonnet-5.5",
+            "claude-opus-5.5",
+            "claude-sonnet-4-6",
+            "gpt-6.1-sol",
             "gpt-5.4",
             "gpt-5.3-codex",
-            "gemini-3.5-flash",
-            "glm-5.2",
+            "gemini-3.7-flash",
+            "glm-5-3",
+            "glm-5-3-flash",
         ],
-        "default_model": "claude-sonnet-4-5",
-        "claude": {"proxy": "https://2342.ai", "model": "claude-sonnet-4-5"},
-        "codex": {"proxy": "https://2342.ai/v1", "model": "gpt-5.3-codex"},
+        "default_model": "claude-sonnet-5.5",
+        "claude": {"proxy": "https://2342.ai", "model": "claude-sonnet-5.5"},
+        "codex": {"proxy": "https://2342.ai/v1", "model": "gpt-5.4"},
     },
     "groq": {
         "label": "Groq",
@@ -82,7 +86,7 @@ PROVIDERS = {
         "url": "https://openrouter.ai/keys",
         "free": True,
         "opencode": "builtin",
-        "default_model": "qwen/qwen3.8-27b:free",
+        "default_model": "openrouter/free",
     },
     "opencode": {
         "label": "OpenCode Zen",
@@ -98,7 +102,7 @@ PROVIDERS = {
         "url": "https://console.anthropic.com/settings/keys",
         "free": False,
         "opencode": "builtin",
-        "default_model": "claude-sonnet-4-5",
+        "default_model": "claude-sonnet-5-5",
         "claude": {"direct": True},
     },
     "openai": {
@@ -108,7 +112,7 @@ PROVIDERS = {
         "free": False,
         "opencode": "builtin",
         "default_model": "gpt-5.4",
-        "codex": {"direct": True, "model": "gpt-5.3-codex"},
+        "codex": {"direct": True, "model": "gpt-5.4"},
     },
 }
 
@@ -128,6 +132,30 @@ DESTRUCTIVE = [
     "chntpw*", "efibootmgr -*", "bootctl install*", "grub-install*", "snapper rollback*", "mdadm --create*",
     "mdadm --zero-superblock*", "lvremove*", "vgremove*", "pvremove*", "shred*", "shutdown*", "reboot*",
     "poweroff*", "systemctl reboot*", "systemctl poweroff*",
+]
+
+STRING_KEYS = {"model", "claude_model", "codex_model", "agent", "keymap", "name", "tailscale_authkey"}
+
+CODEX_SINGLE_TOKEN_PROMPT = [
+    "mkfs", "mkfs.ext4", "mkfs.ext3", "mkfs.ext2", "mkfs.btrfs", "mkfs.xfs",
+    "mkfs.vfat", "mkfs.fat", "mkfs.exfat", "mkfs.f2fs", "mkfs.ntfs",
+    "mke2fs", "mkswap", "wipefs", "dd", "ddrescue", "sgdisk", "gdisk",
+    "fdisk", "parted", "sfdisk", "shred", "fsck", "fsck.ext4", "fsck.vfat",
+    "fsck.fat", "fsck.exfat", "e2fsck", "xfs_repair", "ntfsfix", "chntpw",
+    "lvremove", "vgremove", "pvremove", "grub-install", "reboot", "shutdown", "poweroff",
+]
+
+CODEX_MULTI_TOKEN_PROMPT = [
+    ["cryptsetup", ["luksFormat", "erase", "luksErase"]],
+    ["btrfs", ["check", "balance", "device"]],
+    ["zpool", ["destroy", "labelclear"]],
+    ["zfs", ["destroy", "rollback"]],
+    ["rm", ["-r", "-R", "-rf", "-fr", "-Rf", "-fR", "-f", "--recursive", "--force"]],
+    ["bootctl", "install"],
+    ["snapper", "rollback"],
+    ["mdadm", ["--create", "--zero-superblock"]],
+    ["systemctl", ["reboot", "poweroff"]],
+    ["efibootmgr", ["-b", "-B", "-c", "-o", "-O", "-n", "-N", "-t", "-T"]],
 ]
 
 ROOT = "/"
@@ -160,7 +188,12 @@ def write_file(path, content, mode=0o644, binary=False):
     tmp = path + ".tmp"
     with open(tmp, "wb" if binary else "w", encoding=None if binary else "utf-8") as fh:
         fh.write(content)
-    os.chmod(tmp, mode)
+    try:
+        os.chmod(tmp, mode)
+    except OSError as exc:
+        # exFAT (RESCUE_DATA /persist) rejects chmod with EPERM.
+        if exc.errno not in (errno.EPERM, errno.ENOTSUP, errno.ENOSYS):
+            raise
     os.replace(tmp, path)
 
 
@@ -256,6 +289,39 @@ def default_model(cfg, keys, local):
     return None
 
 
+def codex_rules_text():
+    reason = "Destructive rescue operation requires explicit confirmation."
+    lines = ["# Written by rescue-config. Prompt before destructive rescue operations."]
+    lines.append("prefix_rule(")
+    lines.append(f"    pattern = [{json.dumps(CODEX_SINGLE_TOKEN_PROMPT)}],")
+    lines.append('    decision = "prompt",')
+    lines.append(f"    justification = {json.dumps(reason)},")
+    lines.append(")")
+    for pat in CODEX_MULTI_TOKEN_PROMPT:
+        lines.append("prefix_rule(")
+        lines.append(f"    pattern = {json.dumps(pat)},")
+        lines.append('    decision = "prompt",')
+        lines.append(f"    justification = {json.dumps(reason)},")
+        lines.append(")")
+    return "\n".join(lines) + "\n"
+
+
+def sync_tmux_env(env):
+    if ROOT != "/":
+        return
+    if subprocess.run(["tmux", "list-sessions"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode != 0:
+        return
+    all_keys = {spec["env"] for spec in PROVIDERS.values()} | {
+        "AGENTIC_RESCUE_PROVIDERS",
+        "AGENTIC_RESCUE_MODEL",
+        "AGENTIC_RESCUE_NAME",
+    }
+    for k, v in env.items():
+        subprocess.run(["tmux", "set-environment", "-g", k, str(v)], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    for k in sorted(all_keys - set(env)):
+        subprocess.run(["tmux", "set-environment", "-gu", k], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
 def apply(cfg, used):
     keys = configured_providers(cfg)
     local = inference()
@@ -263,32 +329,33 @@ def apply(cfg, used):
     run = p("/run/agentic-rescue")
     os.makedirs(run, exist_ok=True)
 
-    # 1. Environment for every shell and agent.
+    # 1. Environment for every shell, running tmux server, and agent.
     env = {}
     for pid, key in keys.items():
-        env[PROVIDERS[pid]["env"]] = key
+        env[PROVIDERS[pid]["env"]] = str(key)
     env["AGENTIC_RESCUE_PROVIDERS"] = ",".join(keys)
     if model:
-        env["AGENTIC_RESCUE_MODEL"] = model
+        env["AGENTIC_RESCUE_MODEL"] = str(model)
     if cfg.get("name"):
         env["AGENTIC_RESCUE_NAME"] = str(cfg["name"])
     lines = [f"{k}={shlex.quote(str(v))}" for k, v in env.items()]
     write_file(os.path.join(run, "env"), "\n".join(lines) + "\n", 0o600)
+    sync_tmux_env(env)
 
-    # 2. opencode
+    # 2. opencode (v2 config format)
+    permissions = [
+        {"action": "shell", "resource": "*", "effect": "allow"},
+        *({"action": "shell", "resource": pattern, "effect": "ask"} for pattern in DESTRUCTIVE),
+        {"action": "edit", "resource": "*", "effect": "ask"},
+        {"action": "external_directory", "resource": "*", "effect": "allow"},
+    ]
     opencode = {
         "$schema": "https://opencode.ai/config.json",
-        "autoupdate": False,
+        "update": "disable",
         "share": "disabled",
-        "theme": "tokyonight",
         "instructions": [AGENTS_MD],
-        "permission": {
-            "bash": {"*": "allow", **{pattern: "ask" for pattern in DESTRUCTIVE}},
-            "edit": "ask",
-            "external_directory": "allow",
-            "doom_loop": "ask",
-        },
-        "provider": {},
+        "permissions": permissions,
+        "providers": {},
     }
     if model:
         opencode["model"] = model
@@ -296,27 +363,29 @@ def apply(cfg, used):
         entry = PROVIDERS[pid]
         if entry["opencode"] == "builtin":
             continue
-        opencode["provider"][pid] = {
-            "npm": entry["opencode"]["npm"],
+        opencode["providers"][pid] = {
             "name": entry["label"],
-            "options": {"baseURL": entry["opencode"]["baseURL"], "apiKey": "{env:%s}" % entry["env"]},
+            "env": [entry["env"]],
+            "package": entry["opencode"]["package"],
+            "settings": {"baseURL": entry["opencode"]["baseURL"]},
             "models": {m: {"name": m} for m in cached_models(pid)},
         }
     if local.get("enabled"):
-        opencode["provider"]["local"] = {
-            "npm": "@ai-sdk/openai-compatible",
+        opencode["providers"]["local"] = {
             "name": "Local model (llama.cpp)",
-            "options": {"baseURL": local["baseURL"]},
+            "package": "@opencode/ai/providers/openai-compatible",
+            "settings": {"baseURL": local["baseURL"], "apiKey": "local"},
             "models": {
                 "local": {
                     "name": local.get("model", "local"),
-                    "limit": {"context": local.get("contextSize", 8192), "output": 4096},
+                    "limit": {"context": local.get("contextSize", 16384), "output": 4096},
                 }
             },
         }
-    if not opencode["provider"]:
-        del opencode["provider"]
+    if not opencode["providers"]:
+        del opencode["providers"]
     write_json(p("/root/.config/opencode/opencode.json"), opencode, 0o600)
+    write_json(p("/root/.config/opencode/cli.json"), {"theme": {"name": "tokyonight", "mode": "dark"}}, 0o600)
 
     # 3. Claude Code
     claude_env = {"DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"}
@@ -324,37 +393,54 @@ def apply(cfg, used):
     if claude_pid and PROVIDERS[claude_pid].get("claude", {}).get("proxy"):
         spec = PROVIDERS[claude_pid]["claude"]
         claude_env["ANTHROPIC_BASE_URL"] = spec["proxy"]
-        claude_env["ANTHROPIC_AUTH_TOKEN"] = keys[claude_pid]
-        claude_env["ANTHROPIC_MODEL"] = cfg.get("claude_model") or spec["model"]
+        claude_env["ANTHROPIC_AUTH_TOKEN"] = str(keys[claude_pid])
+        claude_env["ANTHROPIC_MODEL"] = str(cfg.get("claude_model") or spec["model"])
+    elif claude_pid == "anthropic":
+        claude_env["ANTHROPIC_API_KEY"] = str(keys["anthropic"])
+        if cfg.get("claude_model"):
+            claude_env["ANTHROPIC_MODEL"] = str(cfg["claude_model"])
     elif cfg.get("claude_model"):
-        claude_env["ANTHROPIC_MODEL"] = cfg["claude_model"]
+        claude_env["ANTHROPIC_MODEL"] = str(cfg["claude_model"])
     claude = {
         "env": claude_env,
         "permissions": {
             "allow": [
-                "Bash(lsblk:*)", "Bash(blkid:*)", "Bash(findmnt:*)", "Bash(dmesg:*)", "Bash(journalctl:*)",
-                "Bash(smartctl:*)", "Bash(nvme list:*)", "Bash(nvme smart-log:*)", "Bash(cat:*)", "Bash(ls:*)",
-                "Bash(grep:*)", "Bash(rg:*)", "Bash(head:*)", "Bash(tail:*)", "Bash(df:*)", "Bash(du:*)",
-                "Bash(free:*)", "Bash(lspci:*)", "Bash(lsusb:*)", "Bash(lshw:*)", "Bash(inxi:*)",
-                "Bash(dmidecode:*)", "Bash(sensors:*)", "Bash(ip:*)", "Bash(zpool status:*)", "Bash(zpool list:*)",
-                "Bash(zfs list:*)", "Bash(btrfs filesystem:*)", "Bash(btrfs subvolume list:*)", "Bash(efibootmgr)",
-                "Bash(rescue-status:*)", "Bash(rescue-mount)", "Bash(rescue-mount --unmount)",
+                "Bash(lsblk)", "Bash(lsblk *)", "Bash(blkid *)", "Bash(findmnt *)",
+                "Bash(dmesg)", "Bash(dmesg *)", "Bash(journalctl *)",
+                "Bash(smartctl *)", "Bash(nvme list *)", "Bash(nvme smart-log *)", "Bash(cat *)", "Bash(ls *)",
+                "Bash(grep *)", "Bash(rg *)", "Bash(head *)", "Bash(tail *)", "Bash(df *)", "Bash(du *)",
+                "Bash(free)", "Bash(free *)", "Bash(lspci)", "Bash(lspci *)", "Bash(lsusb)", "Bash(lsusb *)",
+                "Bash(lshw *)", "Bash(inxi *)", "Bash(dmidecode *)", "Bash(sensors)", "Bash(sensors *)",
+                "Bash(ip *)", "Bash(zpool status *)", "Bash(zpool list *)",
+                "Bash(zfs list *)", "Bash(btrfs filesystem *)", "Bash(btrfs subvolume list *)", "Bash(efibootmgr)",
+                "Bash(rescue-status)", "Bash(rescue-status *)", "Bash(rescue-mount)", "Bash(rescue-mount --unmount)",
             ],
             "ask": [
-                "Bash(mkfs:*)", "Bash(wipefs:*)", "Bash(dd:*)", "Bash(ddrescue:*)", "Bash(sgdisk:*)", "Bash(fdisk:*)",
-                "Bash(parted:*)", "Bash(cryptsetup luksFormat:*)", "Bash(cryptsetup erase:*)",
-                "Bash(btrfs check:*)", "Bash(zpool destroy:*)", "Bash(zfs destroy:*)", "Bash(fsck:*)",
-                "Bash(xfs_repair:*)", "Bash(rm:*)", "Bash(chntpw:*)", "Bash(efibootmgr -:*)", "Bash(reboot:*)",
-                "Bash(shutdown:*)", "Bash(poweroff:*)",
+                "Bash(mkfs*)", "Bash(mke2fs*)", "Bash(mkswap*)", "Bash(wipefs *)", "Bash(dd *)", "Bash(ddrescue *)",
+                "Bash(sgdisk *)", "Bash(gdisk *)", "Bash(fdisk *)", "Bash(parted *)", "Bash(sfdisk *)",
+                "Bash(cryptsetup luksFormat *)", "Bash(cryptsetup erase *)", "Bash(cryptsetup luksErase *)",
+                "Bash(btrfs check *)", "Bash(btrfs balance *)", "Bash(btrfs device *)",
+                "Bash(zpool destroy *)", "Bash(zpool labelclear *)", "Bash(zfs destroy *)", "Bash(zfs rollback *)",
+                "Bash(fsck*)", "Bash(e2fsck *)", "Bash(xfs_repair *)", "Bash(ntfsfix *)", "Bash(rm *)",
+                "Bash(chntpw *)", "Bash(efibootmgr -*)", "Bash(bootctl install *)", "Bash(grub-install *)",
+                "Bash(snapper rollback *)", "Bash(mdadm --create *)", "Bash(mdadm --zero-superblock *)",
+                "Bash(lvremove *)", "Bash(vgremove *)", "Bash(pvremove *)", "Bash(shred *)",
+                "Bash(reboot*)", "Bash(shutdown*)", "Bash(poweroff*)",
+                "Bash(systemctl reboot*)", "Bash(systemctl poweroff*)",
             ],
         },
-        "includeCoAuthoredBy": False,
+        "attribution": {"commit": "", "pr": ""},
     }
     write_json(p("/root/.claude/settings.json"), claude, 0o600)
     symlink(AGENTS_MD, p("/root/.claude/CLAUDE.md"))
     claude_json = p("/root/.claude.json")
     existing = read_json(claude_json) or {}
     existing.update({"hasCompletedOnboarding": True, "theme": "dark"})
+    if claude_pid == "anthropic":
+        suffix = str(keys["anthropic"])[-20:]
+        approved = existing.setdefault("customApiKeyResponses", {}).setdefault("approved", [])
+        if suffix not in approved:
+            approved.append(suffix)
     # The live home and the mounted system are the only places the agent works in;
     # skip the "do you trust this folder" prompt for them.
     projects = existing.setdefault("projects", {})
@@ -378,7 +464,7 @@ def apply(cfg, used):
     ]
     if codex_pid:
         spec = PROVIDERS[codex_pid].get("codex", {})
-        codex_model = cfg.get("codex_model") or spec.get("model", "gpt-5.3-codex")
+        codex_model = cfg.get("codex_model") or spec.get("model", "gpt-5.4")
         codex.insert(1, f'model = "{codex_model}"')
         if spec.get("proxy"):
             codex.insert(2, f'model_provider = "{codex_pid}"')
@@ -391,6 +477,7 @@ def apply(cfg, used):
                 "",
             ]
     write_file(p("/root/.codex/config.toml"), "\n".join(codex), 0o600)
+    write_file(p("/root/.codex/rules/default.rules"), codex_rules_text(), 0o600)
     symlink(AGENTS_MD, p("/root/.codex/AGENTS.md"))
 
     # 5. Wi-Fi for iwd
@@ -425,8 +512,9 @@ def apply(cfg, used):
     except OSError:
         pass
     write_file(os.path.join(run, "kmscon/kmscon.conf"), base + f"xkb-layout={xkb}\n")
-    if ROOT == "/" and keymap != "us":
-        subprocess.run(["loadkeys", keymap], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    loadkeys_map = "sg" if keymap == "ch" else keymap
+    if ROOT == "/" and loadkeys_map != "us":
+        subprocess.run(["loadkeys", loadkeys_map], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     # 9. State for the menu and the status line
     state = {
@@ -459,7 +547,13 @@ def masked(cfg):
     return out
 
 
+def is_string_key(dotted):
+    return dotted in STRING_KEYS or (dotted.startswith("providers.") and dotted.endswith(".key"))
+
+
 def set_key(dotted, value, persist):
+    if persist and ROOT == "/" and not os.path.ismount("/persist"):
+        raise SystemExit("rescue-config: /persist is not mounted; run rescue-persist first")
     path = p("/persist/rescue-config.json") if persist else p("/run/agentic-rescue/runtime.json")
     data = read_json(path) or {}
     data.setdefault("v", 1)
@@ -472,11 +566,13 @@ def set_key(dotted, value, persist):
     if value is None:
         node.pop(parts[-1], None)
     else:
-        try:
-            parsed = json.loads(value)
-            value = parsed if isinstance(parsed, (list, dict, bool, int, float)) else value
-        except json.JSONDecodeError:
-            pass
+        if not is_string_key(dotted) and (value.startswith(("[", "{")) or value in ("true", "false", "null")):
+            try:
+                parsed = json.loads(value)
+                if isinstance(parsed, (list, dict, bool)) or parsed is None:
+                    value = parsed
+            except json.JSONDecodeError:
+                pass
         node[parts[-1]] = value
     write_json(path, data, 0o600)
 

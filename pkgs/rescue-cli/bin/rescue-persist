@@ -35,11 +35,16 @@ disk=/dev/$(lsblk -no PKNAME "$iso_dev" | head -1)
 [[ -b $disk ]] || disk=$iso_dev
 
 size=$(blockdev --getsize64 "$disk")
-# Hybrid ISO images carry a GPT whose backup header sits at the image end, not
-# the stick end. Move it first so the free space behind the image is usable.
-sgdisk -e "$disk" >/dev/null 2>&1 || true
-free_start=$(sgdisk -f "$disk" 2>/dev/null || echo 0)
-free_bytes=$(( (size / 512 - free_start) * 512 ))
+sector_size=$(blockdev --getss "$disk")
+last_end_sector=$(sfdisk -J "$disk" 2>/dev/null | jq -r '[.partitiontable.partitions[]? | (.start + .size)] | max // 0')
+last_end_bytes=$((last_end_sector * sector_size))
+# Reserve 34 sectors for the backup GPT header and partition table at disk end.
+reserved_bytes=$((34 * sector_size))
+if (( size > last_end_bytes + reserved_bytes )); then
+  free_bytes=$((size - last_end_bytes - reserved_bytes))
+else
+  free_bytes=0
+fi
 
 echo
 echo "Boot stick:      $disk ($(numfmt --to=iec "$size"))"
@@ -53,6 +58,9 @@ warn "This writes a new partition table entry and formats the free space as exFA
 warn "The ISO partitions stay untouched, but there is no undo."
 gum confirm "Create RESCUE_DATA on $disk?" || exit 1
 
+# Hybrid ISO images carry a GPT whose backup header sits at the image end, not
+# the stick end. Relocate it now that the user confirmed modifying the disk.
+sgdisk -e "$disk" >/dev/null 2>&1 || true
 sgdisk -n 0:0:0 -t 0:0700 -c 0:RESCUE_DATA "$disk"
 partprobe "$disk"
 udevadm settle

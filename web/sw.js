@@ -8,6 +8,7 @@ self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));
 self.addEventListener("message", (event) => {
   const { id, filename, size, readable } = event.data || {};
   if (id && readable) pending.set(id, { filename, size, readable });
+  if (event.ports && event.ports[0]) event.ports[0].postMessage({ ok: true });
 });
 
 self.addEventListener("fetch", (event) => {

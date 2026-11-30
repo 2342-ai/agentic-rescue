@@ -22,7 +22,7 @@
         "x86_64-darwin"
       ];
 
-      version = "0.1.0";
+      version = "0.2.0";
 
       forAll = systems: f: lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
 

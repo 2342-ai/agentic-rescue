@@ -13,8 +13,7 @@ to do.
   RAM. `/iso` is the boot medium (read-only). `/persist` exists only if the
   stick has a writable RESCUE_DATA partition.
 - Extra tools can be fetched with `nix run nixpkgs#<package> -- <args>` or
-  `nix shell nixpkgs#<package>` when the machine is online. The registry points
-  at the same nixpkgs the image was built from.
+  `nix shell nixpkgs#<package>` when the machine is online.
 - Tools already present include: smartctl, nvme, ddrescue, testdisk, photorec,
   fsck for ext4/xfs/btrfs/vfat/ntfs/exfat/f2fs, zfs and zpool, btrfs-progs,
   cryptsetup, lvm2, mdadm, parted, sgdisk, efibootmgr, sbctl, os-prober,

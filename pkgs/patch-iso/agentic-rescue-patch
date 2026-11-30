@@ -10,9 +10,13 @@ Options:
   --config FILE           JSON file with the full configuration (see README)
   --provider ID           provider id (2342ai, groq, google, openrouter, opencode, anthropic, openai)
   --key KEY               API key for --provider (may be repeated in pairs)
+  --agent AGENT           default agent (opencode, claude, codex)
   --model MODEL           default model, e.g. groq/openai/gpt-oss-120b
-  --wifi SSID PSK         Wi-Fi network (may be repeated)
+  --claude-model MODEL    override model for Claude Code
+  --codex-model MODEL     override model for Codex
+  --wifi SSID PSK         Wi-Fi network (empty PSK "" for open networks; may be repeated)
   --ssh-key KEY           authorized SSH public key (may be repeated)
+  --tailscale-authkey KEY Tailscale auth key to join a tailnet at boot
   --keymap MAP            console keymap, e.g. de
   --name NAME             a label shown on the console
   --release FILE          release.json with the offset; otherwise the ISO is scanned
@@ -31,6 +35,7 @@ import sys
 MAGIC = b'"slot":"agentic-rescue-config-v1"'
 MAGIC_VALUE = "agentic-rescue-config-v1"
 DEFAULT_LENGTH = 16384
+VALID_PROVIDERS = ("2342ai", "groq", "google", "openrouter", "opencode", "anthropic", "openai")
 
 
 def locate(path, release=None):
@@ -90,13 +95,23 @@ def build_config(args):
     if len(args.provider) != len(args.key):
         raise SystemExit("--provider and --key must be given in pairs")
     for pid, key in zip(args.provider, args.key):
+        if pid not in VALID_PROVIDERS:
+            raise SystemExit(f"unknown provider '{pid}' (choose from: {', '.join(VALID_PROVIDERS)})")
         cfg.setdefault("providers", {})[pid] = {"key": key}
+    if args.agent:
+        cfg["agent"] = args.agent
     if args.model:
         cfg["model"] = args.model
+    if args.claude_model:
+        cfg["claude_model"] = args.claude_model
+    if args.codex_model:
+        cfg["codex_model"] = args.codex_model
     if args.wifi:
-        cfg["wifi"] = [{"ssid": ssid, "psk": psk} for ssid, psk in args.wifi]
+        cfg["wifi"] = [{"ssid": ssid, "psk": psk} if psk else {"ssid": ssid} for ssid, psk in args.wifi]
     if args.ssh_key:
         cfg["ssh_authorized_keys"] = args.ssh_key
+    if args.tailscale_authkey:
+        cfg["tailscale_authkey"] = args.tailscale_authkey
     if args.keymap:
         cfg["keymap"] = args.keymap
     if args.name:
@@ -122,9 +137,13 @@ def main():
     ap.add_argument("--config")
     ap.add_argument("--provider", action="append", default=[])
     ap.add_argument("--key", action="append", default=[])
+    ap.add_argument("--agent", choices=["opencode", "claude", "codex"])
     ap.add_argument("--model")
+    ap.add_argument("--claude-model")
+    ap.add_argument("--codex-model")
     ap.add_argument("--wifi", nargs=2, action="append", metavar=("SSID", "PSK"))
     ap.add_argument("--ssh-key", action="append")
+    ap.add_argument("--tailscale-authkey")
     ap.add_argument("--keymap")
     ap.add_argument("--name")
     ap.add_argument("--release")

@@ -22,14 +22,13 @@ fi
 
 if [[ -e $target/etc/NIXOS ]]; then
   if (($#)); then
-    exec nixos-enter --root "$target" -c "$*"
+    exec nixos-enter --root "$target" -- "$@"
   fi
   exec nixos-enter --root "$target"
 fi
 
-if [[ -e $target/etc/os-release ]]; then
-  # shellcheck disable=SC1091
-  name=$(. "$target/etc/os-release" && echo "${PRETTY_NAME:-$NAME}")
-  echo "Entering $name at $target"
+if [[ -r $target/etc/os-release ]]; then
+  name=$(awk -F= '/^(PRETTY_NAME|NAME)=/{val=$2; gsub(/^["'\'']|["'\'']$/,"",val); v[$1]=val} END{print (v["PRETTY_NAME"] ? v["PRETTY_NAME"] : v["NAME"])}' "$target/etc/os-release" || true)
+  [[ -n $name ]] && echo "Entering $name at $target"
 fi
 exec arch-chroot "$target" "$@"

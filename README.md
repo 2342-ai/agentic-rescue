@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="web/favicon.svg" width="72" alt="">
+  <img src="web/assets/2342-rocket.svg" width="72" alt="">
 </p>
 
 <h1 align="center">Agentic Rescue</h1>
@@ -54,11 +54,11 @@ nix run github:2342-ai/agentic-rescue#patch -- result/iso/*.iso \
 
 The stick boots straight into this: the status of network, AI provider and disk, and a menu. Leaving the menu prints the command overview; `C-Space m` brings the menu back as a popup.
 
-<p align="center"><img src="docs/screenshots/console.png" alt="Agentic Rescue console after boot: RESCUE logo, status line and menu" width="85%"></p>
+<p align="center"><img src="web/screens/console.png" alt="Agentic Rescue console after boot: RESCUE logo, status line and menu" width="85%"></p>
 
 Agents start without sign-in or trust prompts when the slot has a key. `/root` and `/mnt` are pre-trusted for Claude Code and Codex, and opencode uses the same Tokyo Night colours as the console.
 
-<p align="center"><img src="docs/screenshots/opencode.png" alt="opencode started from the menu, using 2342.ai" width="85%"></p>
+<p align="center"><img src="web/screens/opencode.png" alt="opencode started from the menu, using 2342.ai" width="85%"></p>
 
 | Command | What it does |
 |---|---|
@@ -93,9 +93,9 @@ tmux prefix is `C-Space`. `C-Space ?` lists the keys.
     "openai":     { "key": "sk-..." }
   },
   "agent": "opencode",
-  "model": "2342ai/claude-sonnet-4-5",
-  "claude_model": "claude-sonnet-4-5",
-  "codex_model": "gpt-5.3-codex",
+  "model": "2342ai/claude-sonnet-5.5",
+  "claude_model": "claude-sonnet-5.5",
+  "codex_model": "gpt-5.4",
   "wifi": [{ "ssid": "Home", "psk": "..." }, { "ssid": "Open Cafe" }],
   "ssh_authorized_keys": ["ssh-ed25519 AAAA... me"],
   "tailscale_authkey": "tskey-auth-...",
@@ -138,7 +138,7 @@ python3 -c 'import json,sys; d=json.dumps(json.load(open(sys.argv[1])),separator
 `release.json` is produced next to every ISO by `nix build .#release` and published by CI:
 
 ```json
-{ "v": 1, "version": "0.1.0", "variant": "online", "iso": "agentic-rescue-0.1.0-x86_64-linux.iso",
+{ "v": 1, "version": "0.2.0", "variant": "online", "iso": "agentic-rescue-0.2.0-x86_64-linux.iso",
   "size": 1650000000, "sha256": "…", "configOffset": 1234567, "configLength": 16384,
   "slotMagic": "\"slot\":\"agentic-rescue-config-v1\"" }
 ```

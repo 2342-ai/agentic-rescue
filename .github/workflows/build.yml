@@ -87,6 +87,10 @@ jobs:
           # Release assets are limited to 2 GiB; larger images are skipped here and only reach the release bucket.
           for f in dist/*; do
             if [ "$(stat -c %s "$f")" -ge 2147483648 ]; then
+              if [ "${{ matrix.variant }}" = online ] && [ -z "$RELEASE_BUCKET" ]; then
+                echo "::error::$f is larger than 2 GiB and no RELEASE_BUCKET is configured"
+                exit 1
+              fi
               echo "::warning::$f is larger than 2 GiB, not attached to the GitHub release"
               continue
             fi

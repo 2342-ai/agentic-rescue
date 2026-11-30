@@ -14,7 +14,7 @@ in
     opencode
     claude-code
     codex
-    bubblewrap # Codex sandboxes commands with it; without it every command asks
+    bubblewrap # Sandboxing helper for the agents
     rescueCli
     qrencode
     ttyd
@@ -31,7 +31,6 @@ in
     wantedBy = [ "multi-user.target" ];
     after = [
       "local-fs.target"
-      "persist.mount"
     ];
     before = [
       "kmsconvt@tty1.service"
@@ -45,6 +44,12 @@ in
     serviceConfig = {
       Type = "oneshot";
       RemainAfterExit = true;
+      ExecStartPre = pkgs.writeShellScript "rescue-mount-persist" ''
+        udevadm settle --timeout=2 || true
+        if [ -e /dev/disk/by-label/RESCUE_DATA ] && ! mountpoint -q /persist; then
+          mkdir -p /persist && (mount /persist || mount -o noatime /dev/disk/by-label/RESCUE_DATA /persist) || true
+        fi
+      '';
       ExecStart = "${rescueCli}/bin/rescue-config apply";
     };
     path = with pkgs; [
@@ -52,6 +57,7 @@ in
       systemd
       tailscale
       coreutils
+      util-linux
     ];
   };
 

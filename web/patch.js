@@ -115,10 +115,14 @@
       const channel = new MessageChannel();
       const { readable, writable } = new TransformStream();
       const worker = reg.active || (await navigator.serviceWorker.ready).active;
-      worker.postMessage({ id, filename, size, readable }, [readable]);
+      const ack = new Promise((resolve) => { channel.port1.onmessage = resolve; });
+      worker.postMessage({ id, filename, size, readable }, [readable, channel.port2]);
+      await ack;
+      document.querySelectorAll("iframe[data-sw-dl]").forEach((el) => el.remove());
       // Trigger the download; the worker answers the fetch with our stream.
       const iframe = document.createElement("iframe");
       iframe.hidden = true;
+      iframe.dataset.swDl = id;
       iframe.src = `sw-download/${id}/${encodeURIComponent(filename)}`;
       document.body.appendChild(iframe);
       return { stream: writable, kind: "sw" };
@@ -130,11 +134,18 @@
     const sha = new Sha256();
     const payload = config ? encodeSlot(config, release.configLength) : null;
     const sink = await openSink(filename, release.size);
-    const response = await fetch(isoUrl);
-    if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`);
-    let stream = response.body.pipeThrough(hashTap(sha)).pipeThrough(progressTap(onProgress));
-    if (payload) stream = stream.pipeThrough(patchTransform(release.configOffset, payload));
-    await stream.pipeTo(sink.stream);
+    try {
+      const response = await fetch(isoUrl);
+      if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`);
+      let stream = response.body.pipeThrough(hashTap(sha)).pipeThrough(progressTap(onProgress));
+      if (payload) stream = stream.pipeThrough(patchTransform(release.configOffset, payload));
+      await stream.pipeTo(sink.stream);
+    } catch (err) {
+      if (sink.stream && typeof sink.stream.abort === "function") {
+        await sink.stream.abort(err).catch(() => {});
+      }
+      throw err;
+    }
     const hex = sha.hex();
     return { verified: hex === release.sha256, sha256: hex };
   }

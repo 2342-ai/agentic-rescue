@@ -48,15 +48,14 @@
 
   networking.hostName = lib.mkDefault "rescue";
 
-  # Slimmer image: no NixOS manual, but keep man pages for the tools.
+  # Slimmer image: no NixOS manual or bundled nixpkgs channel, keep man pages.
   documentation.nixos.enable = lib.mkForce false;
   documentation.doc.enable = lib.mkForce false;
   documentation.info.enable = lib.mkForce false;
   documentation.man.enable = true;
+  system.installer.channel.enable = false;
 
-  # The installer profile (channel.nix) already bundles the nixpkgs the image
-  # was built from and points the flake registry and NIX_PATH at it, so
-  # `nix run nixpkgs#foo` on the live system hits the binary cache.
+  # Enable flakes so `nix run nixpkgs#foo` can fetch extra rescue tools online.
   nix.settings.experimental-features = [
     "nix-command"
     "flakes"

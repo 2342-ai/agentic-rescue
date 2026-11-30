@@ -2,12 +2,12 @@
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
   <url>
     <loc>https://rescue.2342.ai/</loc>
-    <lastmod>2026-10-01</lastmod>
+    <lastmod>2026-11-30</lastmod>
     <image:image><image:loc>https://rescue.2342.ai/screens/console.png</image:loc></image:image>
     <image:image><image:loc>https://rescue.2342.ai/screens/opencode.png</image:loc></image:image>
   </url>
   <url>
     <loc>https://rescue.2342.ai/fix-linux-not-booting/</loc>
-    <lastmod>2026-10-01</lastmod>
+    <lastmod>2026-11-30</lastmod>
   </url>
 </urlset>

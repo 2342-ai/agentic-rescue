@@ -33,6 +33,32 @@ done
 say() { gum style --foreground 4 "$*"; }
 warn() { gum style --foreground 3 "$*"; }
 
+iso_disk() {
+  local src pk
+  src=$(findmnt -n -o SOURCE /iso 2>/dev/null || true)
+  [[ -n $src ]] || return 0
+  pk=$(lsblk -no PKNAME "$src" 2>/dev/null | head -1 || true)
+  if [[ -n $pk ]]; then
+    echo "/dev/$pk"
+  else
+    echo "$src"
+  fi
+}
+
+mount_opts() {
+  local fstype=$1 req_mode=${2:-ro}
+  if [[ $req_mode == rw ]]; then
+    echo "rw"
+    return
+  fi
+  case $fstype in
+  ext3 | ext4) echo "ro,noload" ;;
+  xfs) echo "ro,norecovery" ;;
+  btrfs) echo "ro,rescue=nologreplay" ;;
+  *) echo "ro" ;;
+  esac
+}
+
 unmount_all() {
   if mountpoint -q "$target"; then
     sync
@@ -43,6 +69,8 @@ unmount_all() {
       zpool export "$pool" 2>/dev/null && say "Exported ZFS pool $pool."
     done
   fi
+  vgchange -an >/dev/null 2>&1 || true
+  mdadm --stop --scan >/dev/null 2>&1 || true
   for mapper in /dev/mapper/rescue_luks*; do
     [[ -e $mapper ]] || continue
     cryptsetup close "${mapper##*/}" && say "Locked ${mapper##*/}."
@@ -51,17 +79,25 @@ unmount_all() {
 }
 
 unlock_luks() {
-  local device index=0 name
+  local device index=0 name unlocked=1
   while read -r device; do
     lsblk -rno TYPE "$device" | grep -qx crypt && continue
     if lsblk -rno NAME,TYPE "$device" | awk 'NR>1 && $2=="crypt"' | grep -q .; then
       continue
     fi
+    while [[ -e /dev/mapper/rescue_luks$index ]]; do
+      index=$((index + 1))
+    done
     name=rescue_luks$index
     index=$((index + 1))
     say "Encrypted volume $device. Type its passphrase (nothing is stored)."
-    cryptsetup open "$device" "$name" </dev/tty || warn "Could not unlock $device, skipping."
+    if cryptsetup open "$device" "$name" </dev/tty; then
+      unlocked=0
+    else
+      warn "Could not unlock $device, skipping."
+    fi
   done < <(lsblk -rpno NAME,FSTYPE | awk '$2=="crypto_LUKS"{print $1}')
+  return $unlocked
 }
 
 activate_volumes() {
@@ -87,77 +123,114 @@ probe_dir() {
 
 # Print "device fstype subvol kind label" for every filesystem that looks like a root.
 candidates() {
-  local device fstype label probe kind sub
+  local device fstype label probe kind sub boot_disk pk opts
+  boot_disk=$(iso_disk)
+  boot_disk=${boot_disk#/dev/}
   probe=$(mktemp -d)
+  cleanup_probe() {
+    umount -R "$probe" 2>/dev/null || true
+    rmdir "$probe" 2>/dev/null || true
+  }
+  trap cleanup_probe RETURN
+
   while read -r device fstype label; do
     case $fstype in
     crypto_LUKS | swap | squashfs | iso9660 | LVM2_member | linux_raid_member | zfs_member | "") continue ;;
     esac
+    pk=$(lsblk -no PKNAME "$device" 2>/dev/null | head -1 || true)
+    if [[ -n $boot_disk && ( $device == "/dev/$boot_disk" || $pk == "$boot_disk" ) ]]; then
+      continue
+    fi
     if [[ $fstype == btrfs ]]; then
-      if mount -o ro,subvolid=5 "$device" "$probe" 2>/dev/null; then
-        for sub in "" @ @root; do
+      opts="ro,rescue=nologreplay,subvolid=5"
+      if mount -o "$opts" "$device" "$probe" 2>/dev/null || mount -o "ro,subvolid=5" "$device" "$probe" 2>/dev/null; then
+        for sub in "" @ @root root; do
           if kind=$(probe_dir "$probe/$sub"); then
             echo "$device btrfs ${sub:--} $kind ${label:--}"
             break
           fi
         done
-        umount "$probe"
+        umount "$probe" 2>/dev/null || true
       fi
       continue
     fi
-    if mount -o ro "$device" "$probe" 2>/dev/null; then
+    opts=$(mount_opts "$fstype" ro)
+    if mount -o "$opts" "$device" "$probe" 2>/dev/null || { [[ $opts != ro ]] && mount -o ro "$device" "$probe" 2>/dev/null; }; then
       if kind=$(probe_dir "$probe"); then
         echo "$device $fstype - $kind ${label:--}"
       fi
-      umount "$probe"
+      umount "$probe" 2>/dev/null || true
     fi
   done < <(lsblk -rpno NAME,FSTYPE,LABEL | awk 'NF>=2')
   if command -v zfs >/dev/null; then
     while read -r ds mp; do
       [[ $mp == / || $mp == legacy ]] || continue
-      if zfs mount -o ro "$ds" 2>/dev/null || mount -t zfs -o ro "$ds" "$probe" 2>/dev/null; then
-        dir=$(zfs get -H -o value mountpoint "$ds")
-        [[ $dir == legacy ]] && dir=$probe
-        if kind=$(probe_dir "$dir"); then
-          echo "zfs:$ds zfs - $kind ${ds%%/*}"
-        fi
-        zfs unmount "$ds" 2>/dev/null || umount "$probe" 2>/dev/null || true
+      if [[ $mp == legacy ]]; then
+        mount -t zfs -o ro "$ds" "$probe" 2>/dev/null || continue
+      else
+        mount -t zfs -o ro,zfsutil "$ds" "$probe" 2>/dev/null || continue
       fi
+      if kind=$(probe_dir "$probe"); then
+        echo "zfs:$ds zfs - $kind ${ds%%/*}"
+      fi
+      umount "$probe" 2>/dev/null || true
     done < <(zfs list -H -o name,mountpoint 2>/dev/null)
   fi
-  rmdir "$probe"
+  cleanup_probe
+  trap - RETURN
 }
 
 mount_root() {
-  local device=$1 fstype=$2 sub=$3 kind=$4 opts="$mode"
+  local device=$1 fstype=$2 sub=$3 kind=$4 opts
+  opts=$(mount_opts "$fstype" "$mode")
   mkdir -p "$target"
   case $fstype in
   btrfs)
-    [[ $sub != - ]] && opts="$opts,subvol=$sub"
-    mount -o "$opts" "$device" "$target"
+    local bopts=$opts fallback=$mode
+    if [[ $sub != - ]]; then
+      bopts="$bopts,subvol=$sub"
+      fallback="$fallback,subvol=$sub"
+    fi
+    mount -o "$bopts" "$device" "$target" 2>/dev/null || mount -o "$fallback" "$device" "$target"
     ;;
   zfs)
-    local ds=${device#zfs:}
-    zfs set mountpoint=legacy "$ds" 2>/dev/null || true
-    mount -t zfs -o "$mode" "$ds" "$target"
+    local ds=${device#zfs:} mp
+    mp=$(zfs get -H -o value mountpoint "$ds" 2>/dev/null || echo "")
+    if [[ $mp == legacy ]]; then
+      mount -t zfs -o "$mode" "$ds" "$target"
+    else
+      mount -t zfs -o "$mode,zfsutil" "$ds" "$target"
+    fi
     ;;
   ntfs)
     mount -t ntfs3 -o "$mode" "$device" "$target" 2>/dev/null || mount -t ntfs-3g -o "$mode" "$device" "$target"
     ;;
   *)
-    mount -o "$opts" "$device" "$target"
+    if [[ $opts != "$mode" ]]; then
+      mount -o "$opts" "$device" "$target" 2>/dev/null || mount -o "$mode" "$device" "$target"
+    else
+      mount -o "$mode" "$device" "$target"
+    fi
     ;;
   esac
   say "Mounted $device ($fstype${sub:+ $sub}) at $target, $mode."
 
-  # Extra btrfs subvolumes in the common @-layout.
+  # Extra btrfs subvolumes in common @ or Fedora layouts (@var before @log/@cache/@pkg).
   if [[ $fstype == btrfs && $sub == @ ]]; then
     local extra path
-    for extra in @home:/home @log:/var/log @pkg:/var/cache/pacman/pkg @cache:/var/cache @snapshots:/.snapshots @var:/var; do
+    for extra in @var:/var @home:/home @log:/var/log @pkg:/var/cache/pacman/pkg @cache:/var/cache @snapshots:/.snapshots; do
       path=${extra#*:}
       [[ -d $target$path ]] || continue
       mountpoint -q "$target$path" && continue
-      mount -o "$mode,subvol=${extra%%:*}" "$device" "$target$path" 2>/dev/null && say "  ${extra%%:*} -> $path"
+      mount -o "$opts,subvol=${extra%%:*}" "$device" "$target$path" 2>/dev/null && say "  ${extra%%:*} -> $path"
+    done
+  elif [[ $fstype == btrfs && $sub == root ]]; then
+    local extra path
+    for extra in var:/var home:/home; do
+      path=${extra#*:}
+      [[ -d $target$path ]] || continue
+      mountpoint -q "$target$path" && continue
+      mount -o "$opts,subvol=${extra%%:*}" "$device" "$target$path" 2>/dev/null && say "  ${extra%%:*} -> $path"
     done
   fi
 
@@ -166,10 +239,32 @@ mount_root() {
     warn "This NixOS root has no /nix/store; /nix is on another filesystem. Mount it before rescue-enter."
   fi
 
-  # The EFI system partition, if there is exactly one and its mount point is obvious.
-  local esp
-  esp=$(lsblk -rpno NAME,PARTTYPE | awk 'tolower($2)=="c12a7328-f81f-11d2-ba4b-00a0c93ec93b"{print $1}')
-  if [[ -n $esp && $(wc -l <<<"$esp") -eq 1 ]]; then
+  # The EFI system partition, excluding the rescue stick itself.
+  local boot_disk root_disk esp="" item
+  local -a esps=() same=()
+  boot_disk=$(iso_disk)
+  boot_disk=${boot_disk#/dev/}
+  if [[ $device != zfs:* ]]; then
+    root_disk=$(lsblk -srno NAME,TYPE "$device" 2>/dev/null | awk '$2=="disk"{print $1; exit}' || true)
+  else
+    root_disk=""
+  fi
+  mapfile -t esps < <(
+    lsblk -rpno NAME,PARTTYPE,PKNAME | awk -v bd="$boot_disk" '
+      tolower($2)=="c12a7328-f81f-11d2-ba4b-00a0c93ec93b" && $3 != bd { print $1, $3 }
+    '
+  )
+  if ((${#esps[@]} == 1)); then
+    esp=${esps[0]%% *}
+  elif ((${#esps[@]} > 1)) && [[ -n $root_disk ]]; then
+    for item in "${esps[@]}"; do
+      [[ ${item#* } == "$root_disk" ]] && same+=("${item%% *}")
+    done
+    if ((${#same[@]} == 1)); then
+      esp=${same[0]}
+    fi
+  fi
+  if [[ -n $esp ]]; then
     local dir
     for dir in /boot/efi /efi /boot; do
       [[ -d $target$dir ]] || continue
@@ -188,21 +283,32 @@ unmount)
   exit 0
   ;;
 list)
-  unlock_luks
+  unlock_luks || true
   activate_volumes
+  if unlock_luks; then
+    activate_volumes
+  fi
   candidates | column -t -N DEVICE,FSTYPE,SUBVOL,KIND,LABEL
   exit 0
   ;;
 esac
 
 if mountpoint -q "$target"; then
-  say "$target is already mounted:"
-  findmnt -R "$target"
-  exit 0
+  if [[ $mode == rw ]] && findmnt -n -o OPTIONS "$target" | grep -qw ro; then
+    say "$target is mounted read-only; remounting writable..."
+    unmount_all
+  else
+    say "$target is already mounted:"
+    findmnt -R "$target"
+    exit 0
+  fi
 fi
 
-unlock_luks
+unlock_luks || true
 activate_volumes
+if unlock_luks; then
+  activate_volumes
+fi
 
 mapfile -t found < <(candidates)
 if ((${#found[@]} == 0)); then

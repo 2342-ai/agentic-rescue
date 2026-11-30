@@ -9,7 +9,12 @@ UNIT=agentic-rescue-share
 TOKEN_FILE=/run/agentic-rescue/share-token
 
 lan_address() {
-  ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<NF;i++) if($i=="src"){print $(i+1); exit}}'
+  local ip
+  ip=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<NF;i++) if($i=="src"){print $(i+1); exit}}' || true)
+  if [[ -z $ip ]]; then
+    ip=$(ip -4 -o addr show scope global 2>/dev/null | awk '{split($4,a,"/"); print a[1]; exit}' || true)
+  fi
+  echo "$ip"
 }
 
 case ${1:-start} in
@@ -42,7 +47,7 @@ fi
 
 if ! systemctl is-active -q "$UNIT"; then
   token=$(openssl rand -hex 12)
-  echo "$token" >"$TOKEN_FILE"
+  (umask 077 && printf '%s\n' "$token" >"$TOKEN_FILE")
   systemd-run --quiet --collect --unit="$UNIT" \
     ttyd --port "$PORT" --base-path "/$token" --writable --check-origin --max-clients 3 \
     --client-option titleFixed="Agentic Rescue" \

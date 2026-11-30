@@ -12,6 +12,7 @@
   // stats.2342.dev (Rybbit): only coarse facts, never keys or other form input.
   const track = (name, props) => { try { window.rybbit && window.rybbit.event(name, props); } catch (e) { /* analytics must never break the page */ } };
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const shQuote = (s) => (/^[A-Za-z0-9_./:-]+$/.test(s) ? s : `'${String(s).replace(/'/g, "'\\''")}'`);
 
   // ------------------------------------------------------------------ config
   function config() {
@@ -65,12 +66,20 @@
     $("version").textContent = rel ? `v${rel.version}` : "";
 
     $("step3").hidden = streamMode;
+    updateDynamic();
+  }
+
+  function updateDynamic() {
+    const rel = releases[variant];
     const iso = rel ? rel.iso : "agentic-rescue.iso";
     const cfg = config();
-    const args = [`nix run github:${C.GITHUB_REPO}#patch -- ${iso}`, `  --provider ${provider.id} --key "YOUR_KEY"`];
-    if (cfg.wifi) args.push(`  --wifi "${cfg.wifi[0].ssid}" "WIFI_PASSWORD"`);
-    if (cfg.keymap) args.push(`  --keymap ${cfg.keymap}`);
-    args.push(`  -o ${iso.replace(/\.iso$/, "")}-configured.iso`);
+    const args = [`nix run github:${C.GITHUB_REPO}#patch -- ${shQuote(iso)}`, `  --provider ${provider.id} --key "YOUR_KEY"`];
+    if ($("model").value.trim()) args.push(`  --model ${shQuote($("model").value.trim())}`);
+    if (cfg.wifi) args.push(`  --wifi ${shQuote(cfg.wifi[0].ssid)} "WIFI_PASSWORD"`);
+    if (cfg.ssh_authorized_keys) cfg.ssh_authorized_keys.forEach((k) => args.push(`  --ssh-key ${shQuote(k)}`));
+    if (cfg.keymap) args.push(`  --keymap ${shQuote(cfg.keymap)}`);
+    if (cfg.name) args.push(`  --name ${shQuote(cfg.name)}`);
+    args.push(`  -o ${shQuote(iso.replace(/\.iso$/, "") + "-configured.iso")}`);
     $("cli").textContent = args.join(" \\\n");
 
     $("step1").classList.toggle("done", Boolean(cfg.providers));
@@ -224,7 +233,7 @@
   $("go").addEventListener("click", download);
   $("save").addEventListener("click", save);
   $("eye").addEventListener("click", () => { $("key").type = $("key").type === "password" ? "text" : "password"; });
-  ["key", "model", "wifi-ssid", "wifi-psk", "sshkey", "keymap", "name"].forEach((id) => $(id).addEventListener("input", render));
+  ["key", "model", "wifi-ssid", "wifi-psk", "sshkey", "keymap", "name"].forEach((id) => $(id).addEventListener("input", updateDynamic));
   $("isofile").addEventListener("change", (e) => { if (e.target.files[0]) pick(e.target.files[0]); });
   const drop = $("drop");
   ["dragenter", "dragover"].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add("over"); }));

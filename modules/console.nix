@@ -32,7 +32,7 @@ let
   };
 
   kmsconSettings = {
-    font-name = "JetBrainsMono Nerd Font Mono";
+    font-name = "JetBrains Mono";
     font-size = 15;
     font-dpi = 96;
     sb-size = 10000;
@@ -51,11 +51,11 @@ in
   services.kmscon.enable = true;
 
   fonts.fontconfig.enable = true;
-  fonts.packages = [ pkgs.nerd-fonts.jetbrains-mono ];
+  fonts.packages = lib.mkForce [ pkgs.jetbrains-mono ];
 
   environment.etc."agentic-rescue/kmscon.conf.base".text = kmsconBaseConf;
 
-  systemd.services."kmsconvt@" = {
+  systemd.services."kmsconvt@" = lib.mkIf config.services.kmscon.enable {
     after = [ "agentic-rescue-config.service" ];
     wants = [ "agentic-rescue-config.service" ];
     serviceConfig = {

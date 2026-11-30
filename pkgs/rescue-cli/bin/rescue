@@ -81,6 +81,15 @@ pause() {
   read -r _ || true
 }
 
+load_env() {
+  if [[ -r /run/agentic-rescue/env ]]; then
+    set -a
+    # shellcheck disable=SC1091
+    . /run/agentic-rescue/env
+    set +a
+  fi
+}
+
 providers_configured() {
   local state
   state=$(rescue-config state 2>/dev/null || echo '{}')
@@ -111,7 +120,10 @@ start_agent() {
     providers_configured || return 0
   fi
   case $agent in
-  opencode | claude | codex) run_here "$agent" "$agent" ;;
+  opencode | claude | codex)
+    load_env
+    run_here "$agent" "$agent"
+    ;;
   *)
     echo "unknown agent: $agent" >&2
     return 1
