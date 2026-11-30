@@ -23,9 +23,21 @@ jobs:
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           command: pages deploy web --project-name=${{ vars.CF_PAGES_PROJECT }} --branch=main
 
-  github-pages:
+  github-pages-build:
     # Only possible once the repository is public (or on a paid plan).
     if: vars.ENABLE_GITHUB_PAGES == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: web
+
+  github-pages-deploy:
+    if: vars.ENABLE_GITHUB_PAGES == 'true'
+    needs: github-pages-build
     runs-on: ubuntu-latest
     permissions:
       pages: write
@@ -34,9 +46,5 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: web
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
